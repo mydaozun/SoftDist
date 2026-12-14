@@ -202,7 +202,9 @@
         const typeLabel = INSTALLER_LABEL[app.installerType] || app.installerType;
         const installLine = app.silentArgs ? `${typeLabel} · ${app.silentArgs}` : typeLabel;
         const sha = app.sha256 ? `${app.sha256.slice(0, 12)}…` : '未设置';
-        const source = app.downloadUrl.replace(/^https?:\/\//i, '');
+        const source = app.githubRepo
+          ? `github.com/${app.githubRepo}`
+          : app.downloadUrl.replace(/^https?:\/\//i, '');
         const isStore = /^https?:\/\/(apps\.microsoft\.com|www\.microsoft\.com\/store)/i.test(app.downloadUrl);
         const target = isStore ? '微软商店（winget）' : app.installDir || `C:\\APP\\${app.name}`;
 
@@ -210,7 +212,7 @@
         <article class="app-card glass${app.enabled ? '' : ' is-disabled'}" style="animation-delay:${Math.min(index * 30, 240)}ms">
           <div class="card-head">
             <h3 class="card-title">${escapeHtml(app.name)}${app.category ? `<span class="cat-tag">${escapeHtml(app.category)}</span>` : ''}</h3>
-            ${app.version ? `<span class="card-version">${escapeHtml(app.version)}</span>` : ''}
+            ${app.version ? `<span class="card-version"${app.githubRepo ? ' title="跟随 GitHub 最新 Release"' : ''}>${escapeHtml(app.version)}</span>` : ''}
           </div>
           <p class="card-desc">${app.description ? escapeHtml(app.description) : '无描述'}</p>
           <div class="card-meta">
@@ -232,6 +234,75 @@
       .join('');
   }
 
+  /* ---------- GitHub Release 自动识别 ---------- */
+
+  let urlResolveTimer = null;
+  let urlResolveSeq = 0;
+  let lastResolvedUrl = '';
+
+  function resetUrlHint() {
+    const el = $('url-hint');
+    el.hidden = true;
+    el.textContent = '';
+    el.classList.remove('is-error');
+  }
+
+  function setUrlHint(text, isError = false) {
+    const el = $('url-hint');
+    el.textContent = text;
+    el.classList.toggle('is-error', isError);
+    el.hidden = false;
+  }
+
+  /** 是否为可「跟随最新 Release」的仓库地址（排除安装包直链和指定 tag 的地址） */
+  function isGithubRepoLink(value) {
+    const text = String(value || '').trim();
+    const match = /^https?:\/\/(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+/i.exec(text);
+    if (!match) return false;
+    const rest = text.slice(match[0].length).replace(/[?#].*$/, '');
+    if (!rest || rest === '/') return true;
+    return /^\/releases\/?$/i.test(rest) || /^\/releases\/latest\/?$/i.test(rest);
+  }
+
+  /** 读取 GitHub 最新 Release，回填版本号与安装类型 */
+  async function resolveGithubUrl() {
+    const value = $('f-url').value.trim();
+    if (!isGithubRepoLink(value)) {
+      lastResolvedUrl = '';
+      resetUrlHint();
+      return;
+    }
+    if (value === lastResolvedUrl) return;
+
+    const seq = ++urlResolveSeq;
+    setUrlHint('正在读取 GitHub 最新 Release…');
+
+    try {
+      const data = await api(`/api/admin/github/release?url=${encodeURIComponent(value)}`);
+      if (seq !== urlResolveSeq) return;
+      lastResolvedUrl = value;
+
+      $('f-version').value = data.version || '';
+      if ($('f-type').value === 'auto' && data.installerType && data.installerType !== 'auto') {
+        $('f-type').value = data.installerType;
+      }
+
+      setUrlHint(
+        data.asset
+          ? `Release ${data.tag} · 自动选择 ${data.asset.name} · 保存后客户端始终下载最新版本`
+          : `Release ${data.tag} 中没有找到 Windows 安装包`
+      );
+    } catch (error) {
+      if (seq !== urlResolveSeq) return;
+      setUrlHint(`GitHub 读取失败：${error.message}`, true);
+    }
+  }
+
+  function scheduleGithubResolve() {
+    clearTimeout(urlResolveTimer);
+    urlResolveTimer = setTimeout(resolveGithubUrl, 500);
+  }
+
   /* ---------- 弹窗表单 ---------- */
 
   function openModal(app) {
@@ -239,7 +310,7 @@
     $('modal-title').textContent = app ? '编辑软件' : '新增软件';
     $('f-name').value = app ? app.name : '';
     $('f-version').value = app ? app.version : '';
-    $('f-url').value = app ? app.downloadUrl : '';
+    $('f-url').value = app ? (app.githubRepo ? `https://github.com/${app.githubRepo}` : app.downloadUrl) : '';
     $('f-desc').value = app ? app.description : '';
     $('f-type').value = app ? app.installerType : 'auto';
     $('f-args').value = app ? app.silentArgs : '';
@@ -252,10 +323,15 @@
       .join('');
     $('form-error').hidden = true;
     $('modal').hidden = false;
+    lastResolvedUrl = '';
+    resetUrlHint();
+    if (app && app.githubRepo) resolveGithubUrl();
     setTimeout(() => $('f-name').focus(), 40);
   }
 
   function closeModal() {
+    clearTimeout(urlResolveTimer);
+    urlResolveSeq++;
     $('modal').hidden = true;
     editingId = null;
   }
@@ -351,6 +427,12 @@
   $('modal-close').addEventListener('click', closeModal);
   $('cancel-btn').addEventListener('click', closeModal);
   $('app-form').addEventListener('submit', saveApp);
+
+  $('f-url').addEventListener('input', scheduleGithubResolve);
+  $('f-url').addEventListener('blur', () => {
+    clearTimeout(urlResolveTimer);
+    resolveGithubUrl();
+  });
 
   $('modal').addEventListener('click', (event) => {
     if (event.target.dataset.close === 'true') closeModal();

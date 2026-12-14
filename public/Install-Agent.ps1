@@ -241,6 +241,7 @@ function Get-PackageFile {
         [string]$TargetDir,
         [string]$Type,
         [string]$AppName,
+        [string]$Version,
         [string]$ExpectedHash
     )
 
@@ -271,10 +272,16 @@ function Get-PackageFile {
             'zip' { $extension = '.zip' }
             default { $extension = '.exe' }
         }
-        $rawName = ($AppName -replace '[^\w\.\-]', '_') + $extension
     }
 
-    $fileName = ($rawName -replace '[^\w\.\-]', '_')
+    # 缓存文件名带上目标版本：跟随最新版本时不同版本的安装包可能同名，避免复用上一版的缓存
+    $versionPart = ''
+    if (-not [string]::IsNullOrWhiteSpace($Version)) {
+        $safeVersion = ($Version -replace '[^\w\.\-]', '_').Trim().Trim('.')
+        if ($safeVersion) { $versionPart = '-' + $safeVersion }
+    }
+
+    $fileName = (Get-SafeName -Name $AppName) + $versionPart + $extension
     $destination = Join-Path $TargetDir $fileName
 
     # 已有缓存且哈希匹配时直接复用
@@ -568,7 +575,8 @@ function Invoke-Main {
             }
 
             $path = Get-PackageFile -Url ([string]$item.downloadUrl) -TargetDir $DownloadDir `
-                -Type ([string]$item.installerType) -AppName $name -ExpectedHash ([string]$item.sha256)
+                -Type ([string]$item.installerType) -AppName $name -Version ([string]$item.version) `
+                -ExpectedHash ([string]$item.sha256)
 
             if ($item.sha256) {
                 $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()

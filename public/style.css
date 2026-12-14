@@ -266,6 +266,18 @@ select:focus {
   border: 1px solid rgba(255, 107, 129, 0.28);
 }
 
+.field-hint {
+  margin: -4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-faint);
+  word-break: break-all;
+}
+
+.field-hint.is-error {
+  color: var(--danger);
+}
+
 /* 按钮 */
 .btn {
   display: inline-flex;

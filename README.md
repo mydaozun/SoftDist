@@ -46,7 +46,10 @@ npx wrangler d1 migrations apply soft-dist --remote
 # 3. 设置管理员 Token（前端登录用，自己生成一串长随机字符）
 npx wrangler secret put ADMIN_TOKEN
 
-# 4. 发布
+# 4. 可选：GitHub Token。配了走官方 API（5000 次/小时），不配也能用（未认证 60 次/小时，用尽后自动改走页面解析）
+npx wrangler secret put GITHUB_TOKEN
+
+# 5. 发布
 npm run deploy
 ```
 
@@ -69,6 +72,7 @@ npm run dev                      # http://127.0.0.1:8787
    - **软件名称**：必须与「控制面板 → 程序和功能」里的显示名一致（或为其前缀），客户端靠它判断是否已安装。
    - **分类**：可选（≤40 字符），管理台与用户页会据此显示筛选按钮，用户页按分类分组展示。
    - **下载链接**：`https://…`、`\\fileserver\share\app.exe` 或 `C:\pkg\app.exe`。
+   - **GitHub 仓库链接**：直接填 `https://github.com/owner/repo`（也支持 `/releases`、`/releases/latest`）。粘贴后弹窗会自动读取最新 Release 填入版本号，保存后数据库只记仓库，客户端每次拉清单时服务端都会解析最新 Release，因此发新版无需再改后台。填 `/releases/tag/<tag>` 固定在指定版本，填 `/releases/download/<tag>/<file>` 则按直链下载。多产物 Release 会自动挑 Windows 安装包（优先 `.exe`/`.msi`/`.msix`，忽略符号包、`.blockmap`、`.sha256` 和非 Windows 产物），解析结果缓存 10 分钟。未配置 `GITHUB_TOKEN` 时走未认证的 GitHub API（60 次/小时），额度用尽（403/429）会自动降级为「`/releases/latest` 跳转取 tag + 解析 `expanded_assets` 页面」，全程不消耗 API 额度，因此 token 不是必需项。
    - **安装类型**：`msi` / `exe` / `ps1` / `msix` / `msstore` / `zip` / `none` / `auto`（按扩展名推断；商店链接自动按 `msstore` 处理）。
    - **微软商店应用**：下载链接填 `https://apps.microsoft.com/detail/<产品ID>`，客户端会调用 `winget install --id <产品ID> --source msstore` 安装，不需要填静默参数；目标机器需自带 winget（Win11 及 Win10 21H2+ 默认有）。
    - **静默参数**：可留空。客户端会识别安装包类型并套用默认值（NSIS `/S`、Inno Setup `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`、InstallShield `/s`、WiX `/quiet`、Squirrel `--silent`，识别不出按 NSIS 处理）；也可手填覆盖。
@@ -87,6 +91,7 @@ npm run dev                      # http://127.0.0.1:8787
 | POST | `/api/admin/apps` | Bearer | 新增 |
 | PUT | `/api/admin/apps/:id` | Bearer | 更新（支持部分字段） |
 | DELETE | `/api/admin/apps/:id` | Bearer | 删除 |
+| GET | `/api/admin/github/release?url=` | Bearer | 解析 GitHub 最新 Release（管理端回填版本号用） |
 
 ## 三、Windows 客户端
 
@@ -168,6 +173,9 @@ schtasks /create /tn "SoftDist" /tr "powershell -ExecutionPolicy Bypass -File C:
 | 登录报 401 | `ADMIN_TOKEN` 未设置或输入不一致，重新 `wrangler secret put ADMIN_TOKEN` 并 redeploy |
 | 数据库绑定为D1 | DB-softdist |
 | 接口 500「数据库尚未初始化」 | 未执行 `npm run db:remote` |
+| 接口报 `no such column: github_repo` | 旧库缺字段，执行 `npm run db:remote` 应用 `migrations/0004_github_repo.sql` |
+| 保存时提示 GitHub API 调用次数已达上限且页面解析失败 | 未认证时每个出口 IP 每小时 60 次；等一小时、配置 `GITHUB_TOKEN`，或改用安装包直链 |
+| GitHub 仓库保存失败提示没有可用的 Windows 安装包 | 该 Release 只有 dmg/deb 等非 Windows 产物，改成安装包直链 |
 | 客户端一直重复安装 | 软件名称与「程序和功能」显示名不一致，改成精确名称或其前缀 |
 | exe 安装失败并提示未配置静默参数 | 在后台补上该 exe 的静默参数 |
 | 装到 C:\APP 时报拒绝访问 | 该目录需要管理员权限，请以管理员身份运行客户端 |
